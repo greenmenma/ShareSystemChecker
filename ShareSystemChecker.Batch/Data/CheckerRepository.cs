@@ -2,6 +2,7 @@ using System.Data;
 using Microsoft.Data.SqlClient;
 using ShareSystemChecker.Batch.Detection;
 using ShareSystemChecker.Batch.Incidents;
+using ShareSystemChecker.Batch.Notification;
 using ShareSystemChecker.Batch.Sql;
 
 namespace ShareSystemChecker.Batch.Data;
@@ -11,7 +12,7 @@ public sealed record MonitorSettingRow(int? OriginalThresholdSeconds, string XeF
     DateTime EnabledAtUtc, string? EnabledBy);
 
 /// <summary>専用 DB（chk スキーマ）への読み書き。*Utc の列は UTC で扱う。</summary>
-public sealed class CheckerRepository(string checkerConnectionString)
+public sealed class CheckerRepository(string checkerConnectionString) : INotificationStore
 {
     private readonly string _connectionString = BatchConnection.WithApplicationName(checkerConnectionString);
 
