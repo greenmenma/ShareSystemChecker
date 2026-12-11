@@ -1,6 +1,7 @@
 using MailKit;
 using MailKit.Net.Smtp;
 using MailKit.Security;
+using Microsoft.Extensions.Logging;
 using MimeKit;
 using MimeKit.Text;
 using ShareSystemChecker.Batch.Options;
@@ -8,7 +9,7 @@ using ShareSystemChecker.Batch.Options;
 namespace ShareSystemChecker.Batch.Notification;
 
 /// <summary>MailKit による SMTP 送信。</summary>
-public sealed class SmtpMailSender(MailOptions o) : IMailSender
+public sealed class SmtpMailSender(MailOptions o, ILogger<SmtpMailSender> log) : IMailSender
 {
     public async Task SendAsync(IReadOnlyList<string> to, MailMessageData msg, CancellationToken ct)
     {
@@ -24,6 +25,9 @@ public sealed class SmtpMailSender(MailOptions o) : IMailSender
         if (!string.IsNullOrEmpty(o.UserName))
             await client.AuthenticateAsync(o.UserName, o.Password ?? "", ct);
         await client.SendAsync(m, ct);
-        await client.DisconnectAsync(true, ct);
+        // 送信後の切断失敗でメールを失敗扱いにしない（重複送信の防止）
+        try { await client.DisconnectAsync(true, ct); }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+        catch (Exception ex) { log.LogWarning(ex, "SMTP の切断に失敗しました（送信は完了済み）"); }
     }
 }

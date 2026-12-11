@@ -50,4 +50,15 @@ public class MailComposerTests
         var m = MailComposer.Compose(i, Opt, Now);
         Assert.StartsWith("[ShareSystemChecker]", m.Subject);
     }
+
+    [Fact]
+    public void Compose_subject_strips_control_characters()
+    {
+        var i = Make(IncidentKind.Blocking);
+        i.LoginName = "a\r\nBcc: x@example.invalid\tb";
+        var m = MailComposer.Compose(i, Opt, Now);
+        Assert.DoesNotContain('\r', m.Subject);
+        Assert.DoesNotContain('\n', m.Subject);
+        Assert.DoesNotContain('\t', m.Subject);
+    }
 }

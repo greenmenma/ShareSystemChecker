@@ -38,19 +38,11 @@ public sealed class NotificationDispatcher(IMailSender sender, INotificationStor
                 await TryLogAsync(inc.Id, toText, msg.Subject, false, ex.Message, ct);
                 continue;
             }
-            try
-            {
-                await store.MarkNotifiedAsync(inc.Id, inc.Kind, nowUtc, ct);
-                await store.AddMailLogAsync(inc.Id, toText, msg.Subject, true, null, ct);
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                throw;
-            }
-            catch (Exception ex)
-            {
-                log.LogWarning(ex, "通知結果の記録に失敗しました。incident {Id}", inc.Id);
-            }
+            // 片方が失敗してももう片方は実行する
+            try { await store.MarkNotifiedAsync(inc.Id, inc.Kind, nowUtc, ct); }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
+            catch (Exception ex) { log.LogWarning(ex, "通知済みの記録に失敗しました。incident {Id}", inc.Id); }
+            await TryLogAsync(inc.Id, toText, msg.Subject, true, null, ct);
         }
     }
 

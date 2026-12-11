@@ -12,7 +12,11 @@ public static class MailComposer
     private static TimeZoneInfo FindJst()
     {
         try { return TimeZoneInfo.FindSystemTimeZoneById("Tokyo Standard Time"); }
-        catch (Exception) { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo"); }
+        catch (Exception) { }
+        try { return TimeZoneInfo.FindSystemTimeZoneById("Asia/Tokyo"); }
+        catch (Exception) { }
+        // どちらも無い環境では固定の UTC+9 を使う
+        return TimeZoneInfo.CreateCustomTimeZone("JST", TimeSpan.FromHours(9), "JST", "JST");
     }
 
     private static string KindName(IncidentKind k) => k switch
@@ -31,6 +35,10 @@ public static class MailComposer
     private static string Head(string? s, int max) =>
         string.IsNullOrEmpty(s) ? "(なし)" : s.Length <= max ? s : s[..max] + "…";
 
+    // 件名に入れる値の制御文字（CR/LF を含む）を空白に置換する（ヘッダーインジェクション対策）
+    private static string Clean(string? s) =>
+        s is null ? "" : new string(s.Select(c => char.IsControl(c) ? ' ' : c).ToArray());
+
     public static MailMessageData Compose(Incident i, MailOptions o, DateTime nowUtc)
     {
         var minutes = (long)Math.Floor((nowUtc - i.StartedAtUtc).TotalMinutes);
@@ -38,7 +46,7 @@ public static class MailComposer
         // 継続＝同じ区分で通知済み（抑制期間が過ぎた再送）。区分の昇格は継続ではない
         var isContinuation = i.LastNotifiedAtUtc != null && i.NotifiedKind == i.Kind;
         var subject = $"{(isContinuation ? "[継続]" : "")}[ShareSystemChecker][{KindName(i.Kind)}] " +
-                      $"spid {i.Spid} {i.LoginName} {minutes}分";
+                      $"spid {i.Spid} {Clean(i.LoginName)} {minutes}分";
 
         var sb = new StringBuilder();
         sb.AppendLine($"区分: {KindName(i.Kind)}");
