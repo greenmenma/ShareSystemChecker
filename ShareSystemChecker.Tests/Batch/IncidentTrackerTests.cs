@@ -85,4 +85,35 @@ public class IncidentTrackerTests
         Assert.Equal(4, inc.MaxBlockedCount);
         Assert.Single(r.ToNotify);
     }
+
+    [Fact]
+    public void Apply_stale_replayed_detection_is_recorded_and_closed_without_notify()
+    {
+        var now = T0.AddMinutes(60);
+        var r = Tracker().Apply([], [D(IncidentKind.Blocking, T0)], now);
+        var inc = Assert.Single(r.Upserts);
+        Assert.Same(inc, Assert.Single(r.Closed));
+        Assert.Equal(T0, inc.EndedAtUtc);
+        Assert.Empty(r.ToNotify);
+    }
+
+    [Fact]
+    public void Apply_stale_detection_does_not_extend_open_incident()
+    {
+        var t = Tracker();
+        var inc = t.Apply([], [D(IncidentKind.Blocking, T0)], T0).Upserts.Single();
+        var now = T0.AddMinutes(60);
+        var r = t.Apply([inc], [D(IncidentKind.Blocking, T0.AddMinutes(1))], now);
+        Assert.Same(inc, Assert.Single(r.Closed));
+        Assert.Equal(T0.AddMinutes(1), inc.EndedAtUtc);
+        Assert.Empty(r.ToNotify);
+    }
+
+    [Fact]
+    public void Apply_normal_delay_does_not_close()
+    {
+        var r = Tracker().Apply([], [D(IncidentKind.Blocking, T0)], T0.AddSeconds(30));
+        Assert.Empty(r.Closed);
+        Assert.Single(r.ToNotify);
+    }
 }

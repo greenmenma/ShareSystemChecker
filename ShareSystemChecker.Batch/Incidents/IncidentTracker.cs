@@ -15,10 +15,8 @@ public sealed class IncidentTracker(MonitorOptions monitor, MailOptions mail)
         foreach (var i in open) byKey[i.IncidentKey] = i;
 
         var touched = new List<Incident>();
-        var seen = new HashSet<string>();
         foreach (var d in detections)
         {
-            seen.Add(d.Key);
             if (byKey.TryGetValue(d.Key, out var inc))
             {
                 if (d.DetectedAtUtc > inc.LastSeenAtUtc) inc.LastSeenAtUtc = d.DetectedAtUtc;
@@ -52,22 +50,24 @@ public sealed class IncidentTracker(MonitorOptions monitor, MailOptions mail)
             if (!touched.Contains(inc)) touched.Add(inc);
         }
 
-        var toNotify = new List<Incident>();
-        foreach (var inc in touched)
-            if (ShouldNotify(inc, nowUtc)) toNotify.Add(inc);
-
+        // 終了判定：今回検出されたかではなく LastSeenAtUtc の新しさで行う（古いイベントの再読込で延命・通知しない）
+        var closeSpan = TimeSpan.FromMinutes(monitor.IncidentCloseMinutes);
         var closed = new List<Incident>();
-        foreach (var inc in open)
+        foreach (var inc in byKey.Values)
         {
-            if (seen.Contains(inc.IncidentKey) || inc.EndedAtUtc != null) continue;
-            if (nowUtc - inc.LastSeenAtUtc >= TimeSpan.FromMinutes(monitor.IncidentCloseMinutes))
+            if (inc.EndedAtUtc != null) continue;
+            if (nowUtc - inc.LastSeenAtUtc >= closeSpan)
             {
                 inc.EndedAtUtc = inc.LastSeenAtUtc;
                 closed.Add(inc);
             }
         }
 
-        return new TrackerResult([.. touched, .. closed], toNotify, closed);
+        // 終了したものは通知しない（履歴には残す）
+        var toNotify = touched.Where(i => i.EndedAtUtc == null && ShouldNotify(i, nowUtc)).ToList();
+        var upserts = touched.Concat(closed.Where(c => !touched.Contains(c))).ToList();
+
+        return new TrackerResult(upserts, toNotify, closed);
     }
 
     private bool ShouldNotify(Incident inc, DateTime nowUtc)

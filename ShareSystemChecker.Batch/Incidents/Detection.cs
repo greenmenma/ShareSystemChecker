@@ -26,7 +26,8 @@ public static class DetectionFactory
             h.LastBatchStarted, h.InputBuffer?.Trim());
         return new Detection(
             c.HasSchemaModWait ? IncidentKind.UpdateBlocked : IncidentKind.Blocking,
-            $"B:{h.Spid}:{Fmt(h.LastBatchStarted)}",
+            // LastBatchStarted が無いと同じ spid の別セッションと衝突するため、連鎖の EventTimeUtc で代用する
+            $"B:{h.Spid}:{Fmt(h.LastBatchStarted ?? c.EventTimeUtc)}",
             c.EventTimeUtc, c.MaxWaitMs, c.BlockedCount, subject,
             blockedReport?.Blocked.InputBuffer?.Trim());
     }
