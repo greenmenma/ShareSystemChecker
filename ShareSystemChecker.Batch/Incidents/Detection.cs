@@ -15,6 +15,14 @@ public static class DetectionFactory
 {
     private static string Fmt(DateTime? t) => t?.ToString("O", CultureInfo.InvariantCulture) ?? "";
 
+    // blocked_process_report はブロック継続中に閾値秒ごとに出直し EventTimeUtc が変わるため、時刻は Key に使えない。
+    // LastBatchStarted が無い場合は spid・ログイン・ホストで代用する。
+    // 同じ spid・ログイン・ホストの別バッチを同じインシデントにまとめる可能性があるが、メール大量送信より害は小さい。
+    private static string Key(ProcessInfo h, BlockingChain c) =>
+        h.LastBatchStarted is { } t
+            ? $"B:{h.Spid}:{Fmt(t)}"
+            : $"B:{h.Spid}:-:{h.LoginName}:{h.HostName}";
+
     /// <summary>ブロッキング連鎖から検出結果を作る。</summary>
     public static Detection FromChain(BlockingChain c)
     {
@@ -26,8 +34,7 @@ public static class DetectionFactory
             h.LastBatchStarted, h.InputBuffer?.Trim());
         return new Detection(
             c.HasSchemaModWait ? IncidentKind.UpdateBlocked : IncidentKind.Blocking,
-            // LastBatchStarted が無いと同じ spid の別セッションと衝突するため、連鎖の EventTimeUtc で代用する
-            $"B:{h.Spid}:{Fmt(h.LastBatchStarted ?? c.EventTimeUtc)}",
+            Key(h, c),
             c.EventTimeUtc, c.MaxWaitMs, c.BlockedCount, subject,
             blockedReport?.Blocked.InputBuffer?.Trim());
     }
