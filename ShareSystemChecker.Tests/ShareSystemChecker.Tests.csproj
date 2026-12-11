@@ -14,6 +14,10 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Include="Batch\Samples\*.xml" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
     <ProjectReference Include="..\ShareSystemChecker.Batch\ShareSystemChecker.Batch.csproj" />
     <ProjectReference Include="..\ShareSystemChecker.Web.Server\ShareSystemChecker.Web.Server.csproj" />
   </ItemGroup>
