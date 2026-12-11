@@ -11,6 +11,9 @@
     <File Path="docs/superpowers/plans/2026-12-11-sharesystemchecker.md" />
     <File Path="docs/superpowers/specs/2026-12-11-sharesystemchecker-design.md" />
   </Folder>
+  <Folder Name="/Solution Items/db/">
+    <File Path="db/create-checker-db.sql" />
+  </Folder>
   <Project Path="ShareSystemChecker.Batch/ShareSystemChecker.Batch.csproj" />
   <Project Path="ShareSystemChecker.Tests/ShareSystemChecker.Tests.csproj" />
   <Project Path="ShareSystemChecker.Web.AppHost/ShareSystemChecker.Web.AppHost.csproj" />
