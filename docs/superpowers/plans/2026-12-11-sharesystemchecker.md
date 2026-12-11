@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- ルート：`/Users/aokishouei/Workspace/Dse/Works/ShareSystemChecker`、ソリューション `ShareSystemChecker.slnx`
+- ルート：リポジトリルート、ソリューション `ShareSystemChecker.slnx`
 - プロジェクト名：`ShareSystemChecker.Web.AppHost` / `ShareSystemChecker.Web.Server` / `ShareSystemChecker.Web.Client` / `ShareSystemChecker.Batch`（＋テスト `ShareSystemChecker.Tests`）
 - 共有クラスライブラリは作らない（Web と Batch で小さな重複を許容）
 - コード内コメント・Markdown・画面文言・メール本文は日本語。識別子は英語

@@ -1,7 +1,7 @@
 var builder = Host.CreateApplicationBuilder(args);
 
-// Windows サービスとして動作できるようにする（コンソール実行も可）
-// UseWindowsService は後続タスクで Microsoft.Extensions.Hosting.WindowsServices を追加して有効化する
+// Windows サービスとしての動作は後続タスクで有効化する
+// （Microsoft.Extensions.Hosting.WindowsServices を追加して UseWindowsService を呼ぶ）
 
 var host = builder.Build();
 host.Run();
