@@ -1,0 +1,23 @@
+<Project Sdk="Aspire.AppHost.Sdk/13.6.5">
+
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <!-- デバッグ専用（発行対象外） -->
+    <IsPublishable>false</IsPublishable>
+    <NoWarn>$(NoWarn);ASPIRE010</NoWarn>
+    <UserSecretsId>7c2e9a41-6d3b-4f58-a1e0-3b9d5c7f2a64</UserSecretsId>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\ShareSystemChecker.Web.Server\ShareSystemChecker.Web.Server.csproj" />
+    <ProjectReference Include="..\ShareSystemChecker.Batch\ShareSystemChecker.Batch.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Aspire.Hosting.JavaScript" Version="13.6.5" />
+  </ItemGroup>
+
+</Project>
