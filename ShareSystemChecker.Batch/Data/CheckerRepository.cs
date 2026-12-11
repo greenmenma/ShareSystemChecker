@@ -69,6 +69,9 @@ public sealed class CheckerRepository(string checkerConnectionString)
         foreach (var i in result.Upserts.Concat(result.Closed))
             if (!targets.Any(t => ReferenceEquals(t, i))) targets.Add(i);
         if (targets.Count == 0) return;
+        // 既存行の UPDATE（終了処理を含む）を先、INSERT を後にする。
+        // 同じキーで「旧インシデントの終了」と「新インシデントの作成」が同時に来ても UX_Incident_OpenKey に違反しないため
+        targets = targets.OrderBy(i => i.Id == 0 ? 1 : 0).ToList();
 
         await using var conn = await OpenAsync(ct);
         await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);

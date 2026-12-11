@@ -44,8 +44,12 @@ public sealed class LiveSessionQuery(string monitoredConnectionString)
                  THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END AS blocking_schm
         FROM sys.dm_exec_sessions AS s
         WHERE s.session_id = @spid
+          AND s.is_user_process = 1
           AND @dbid IS NOT NULL
+          -- 監視対象 DB を使っている（LongRunningQuery と同じ条件）
           AND (s.database_id = @dbid
+               OR EXISTS (SELECT 1 FROM sys.dm_exec_requests AS r
+                          WHERE r.session_id = s.session_id AND r.database_id = @dbid)
                OR EXISTS (SELECT 1 FROM sys.dm_tran_locks AS l
                           WHERE l.request_session_id = s.session_id AND l.resource_database_id = @dbid))
         OPTION (MAXRECURSION 100);

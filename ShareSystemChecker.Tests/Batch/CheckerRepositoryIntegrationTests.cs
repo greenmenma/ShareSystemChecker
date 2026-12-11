@@ -92,6 +92,16 @@ public class CheckerRepositoryIntegrationTests
         await repo.SaveAsync(new TrackerResult([b3], [], []), ct);
         Assert.NotEqual(b.Id, b3.Id);
 
+        // 同じキーの「新規作成」と「旧インシデントの終了」が 1 回の Save に入り、新規が先に並んでいても一意制約に違反しない
+        var c = NewIncident("B:70:c", IncidentKind.Blocking, t0);
+        await repo.SaveAsync(new TrackerResult([c], [], []), ct);
+        c.EndedAtUtc = c.LastSeenAtUtc;
+        var c2 = NewIncident("B:70:c", IncidentKind.Blocking, t0.AddMinutes(20));
+        await repo.SaveAsync(new TrackerResult([c2, c], [], [c]), ct);
+        Assert.True(c2.Id > c.Id);
+        var openC = (await repo.GetOpenIncidentsAsync(ct)).Where(i => i.IncidentKey == "B:70:c").ToList();
+        Assert.Equal(c2.Id, Assert.Single(openC).Id);
+
         // 生イベント：連鎖の head のキーで Incident に結び付ける（一致しなければ null）
         var xml = "<event name=\"blocked_process_report\"><data name=\"database_id\"><value>5</value></data></event>";
         var r1 = new BlockedProcessReport(t0, 5, 7, Proc(60), Proc(55), xml);
@@ -147,9 +157,9 @@ public class CheckerRepositoryIntegrationTests
                 UPDATE chk.MailLog SET AtUtc = DATEADD(day, -400, SYSUTCDATETIME());
                 """);
         var purged = await repo.PurgeAsync(180, ct);
-        Assert.True(purged >= 4);
+        Assert.True(purged >= 5);
         open = await repo.GetOpenIncidentsAsync(ct);
-        Assert.Equal(2, open.Count); // a と b3 は終了していないので残す
+        Assert.Equal(3, open.Count); // a・b3・c2 は終了していないので残す
         await using (var conn = await db.OpenAsync())
         {
             Assert.Equal(0, await TempDatabase.ScalarAsync<int>(conn, "SELECT COUNT(*) FROM chk.Incident WHERE EndedAtUtc IS NOT NULL"));

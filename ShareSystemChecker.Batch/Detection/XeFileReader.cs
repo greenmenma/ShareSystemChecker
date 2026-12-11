@@ -12,7 +12,8 @@ public sealed class XeFileReader(string monitoredConnectionString)
 {
     private readonly string _connectionString = BatchConnection.WithApplicationName(monitoredConnectionString);
 
-    // 25717：OS エラーでファイルを読めない（ファイルなし等）、25722：オフセットがファイル内に存在しない
+    // 25717：OS エラーでファイルを読めない（ファイルなし等）
+    // 25722：オフセットがファイル内に存在しない（lastFile がパターンに一致しない場合も、実測ではこの番号）
     private const int FileReadError = 25717;
     private const int InvalidOffsetError = 25722;
 
@@ -25,7 +26,8 @@ public sealed class XeFileReader(string monitoredConnectionString)
         var pattern = ToPattern(xeFilePath);
         await using var conn = await BatchConnection.OpenAsync(_connectionString, ct);
 
-        if (lastFile is null || lastOffset is null)
+        // 未保存、または保存済みファイルが今のパターンに属さない（Web が別フォルダ・別名で再有効化した）なら先頭から
+        if (lastFile is null || lastOffset is null || !BelongsToPattern(lastFile, pattern))
             return await ReadCoreAsync(conn, pattern, null, null, ct);
 
         XeReadResult result;
@@ -51,6 +53,14 @@ public sealed class XeFileReader(string monitoredConnectionString)
         var sepIndex = Math.Max(xeFilePath.LastIndexOf('/'), xeFilePath.LastIndexOf('\\'));
         var dot = xeFilePath.LastIndexOf('.');
         return dot > sepIndex ? xeFilePath[..dot] + "*" + xeFilePath[dot..] : xeFilePath + "*";
+    }
+
+    /// <summary>file が pattern の「ディレクトリ＋ベース名（* の手前まで）」で始まるか（大文字小文字は区別しない）。</summary>
+    public static bool BelongsToPattern(string file, string pattern)
+    {
+        var star = pattern.IndexOf('*');
+        var prefix = star >= 0 ? pattern[..star] : pattern;
+        return file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
     }
 
     private static async Task<XeReadResult> ReadCoreAsync(SqlConnection conn, string pattern, string? lastFile,

@@ -93,4 +93,40 @@ public class XeFileReaderIntegrationTests
         Assert.Equal(all.LastFile, r.LastFile);
         Assert.Equal(all.LastOffset, r.LastOffset);
     }
+
+    [Fact]
+    public async Task XeFileReader_restarts_from_head_when_saved_file_belongs_to_other_pattern()
+    {
+        var baseConn = TempDatabase.RequireBaseConnectionString();
+        await using var db = await TempDatabase.CreateAsync(baseConn);
+        // 旧セッション（old）と、別名で再有効化した新セッション（current）。どちらも同じブロッキングを記録する
+        await using var old = await TempXeSession.CreateAsync(baseConn, db.Name);
+        await using var current = await TempXeSession.CreateAsync(baseConn, db.Name);
+        var reader = new XeFileReader(baseConn);
+
+        await using (var blocking = await SchemaModBlocking.StartAsync(db))
+        {
+            await PollAsync(reader, old.FilePath, null, null, r => r.EventXmls.Count >= 1);
+            await PollAsync(reader, current.FilePath, null, null, r => r.EventXmls.Count >= 1);
+            await blocking.ReleaseAsync();
+        }
+        var oldAll = await reader.ReadAsync(old.FilePath, null, null, CancellationToken.None);
+        var currentAll = await reader.ReadAsync(current.FilePath, null, null, CancellationToken.None);
+        Assert.NotNull(oldAll.LastFile);
+        Assert.NotEmpty(currentAll.EventXmls);
+
+        // 保存済み位置は旧セッションのファイル → 新しいパターンの先頭から読む
+        var r = await reader.ReadAsync(current.FilePath, oldAll.LastFile, oldAll.LastOffset, CancellationToken.None);
+        Assert.Equal(currentAll.EventXmls, r.EventXmls);
+        Assert.Equal(currentAll.LastFile, r.LastFile);
+        Assert.Equal(currentAll.LastOffset, r.LastOffset);
+    }
+
+    [Theory]
+    [InlineData("/var/opt/mssql/log/ShareSystemChecker_Blocking_0_1334.xel", "/var/opt/mssql/log/ShareSystemChecker_Blocking*.xel", true)]
+    [InlineData(@"D:\Log\SHARESYSTEMCHECKER_BLOCKING_0_1.xel", @"d:\log\ShareSystemChecker_Blocking*.xel", true)]
+    [InlineData("/var/opt/mssql/log/Other_0_1.xel", "/var/opt/mssql/log/ShareSystemChecker_Blocking*.xel", false)]
+    [InlineData("/old/ShareSystemChecker_Blocking_0_1.xel", "/var/opt/mssql/log/ShareSystemChecker_Blocking*.xel", false)]
+    public void BelongsToPattern_compares_folder_and_base_name_ignoring_case(string file, string pattern, bool expected) =>
+        Assert.Equal(expected, XeFileReader.BelongsToPattern(file, pattern));
 }
