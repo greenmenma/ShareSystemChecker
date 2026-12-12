@@ -1,7 +1,4 @@
-var builder = Host.CreateApplicationBuilder(args);
+using ShareSystemChecker.Batch;
 
-// Windows サービスとしての動作は後続タスクで有効化する
-// （Microsoft.Extensions.Hosting.WindowsServices を追加して UseWindowsService を呼ぶ）
-
-var host = builder.Build();
+var host = BatchHost.CreateBuilder(args).Build();
 host.Run();

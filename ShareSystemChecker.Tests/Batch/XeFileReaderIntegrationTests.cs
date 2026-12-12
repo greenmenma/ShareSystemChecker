@@ -125,6 +125,8 @@ public class XeFileReaderIntegrationTests
     [Theory]
     [InlineData("/var/opt/mssql/log/ShareSystemChecker_Blocking_0_1334.xel", "/var/opt/mssql/log/ShareSystemChecker_Blocking*.xel", true)]
     [InlineData(@"D:\Log\SHARESYSTEMCHECKER_BLOCKING_0_1.xel", @"d:\log\ShareSystemChecker_Blocking*.xel", true)]
+    [InlineData(@"D:\Log\ShareSystemChecker_Blocking_0_1.xel", "D:/Log/ShareSystemChecker_Blocking*.xel", true)]
+    [InlineData("/var/opt/mssql/log/ShareSystemChecker_Blocking_0_1.xel", @"\var\opt\mssql\log\ShareSystemChecker_Blocking*.xel", true)]
     [InlineData("/var/opt/mssql/log/Other_0_1.xel", "/var/opt/mssql/log/ShareSystemChecker_Blocking*.xel", false)]
     [InlineData("/old/ShareSystemChecker_Blocking_0_1.xel", "/var/opt/mssql/log/ShareSystemChecker_Blocking*.xel", false)]
     public void BelongsToPattern_compares_folder_and_base_name_ignoring_case(string file, string pattern, bool expected) =>

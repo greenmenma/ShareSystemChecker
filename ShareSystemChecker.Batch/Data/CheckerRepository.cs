@@ -176,6 +176,15 @@ public sealed class CheckerRepository(string checkerConnectionString) : INotific
         await tx.CommitAsync(ct);
     }
 
+    /// <summary>保存済みの blocked_process_report の最大イベント時刻（UTC）。1 件もなければ null。</summary>
+    public async Task<DateTime?> GetLastBlockingEventTimeAsync(CancellationToken ct)
+    {
+        await using var conn = await OpenAsync(ct);
+        await using var cmd = conn.CreateCommand();
+        cmd.CommandText = "SELECT MAX(EventTimeUtc) FROM chk.BlockingEvent;";
+        return BatchConnection.AsUtc(await cmd.ExecuteScalarAsync(ct) ?? DBNull.Value);
+    }
+
     /// <summary>拡張イベントファイルの読み取り位置。未保存なら (null, null)。</summary>
     public async Task<(string? FileName, long? Offset)> GetXeReadStateAsync(CancellationToken ct)
     {

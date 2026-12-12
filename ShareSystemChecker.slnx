@@ -8,8 +8,12 @@
     <File Path="README.md" />
   </Folder>
   <Folder Name="/Solution Items/docs/">
+    <File Path="docs/batch-install.md" />
     <File Path="docs/superpowers/plans/2026-12-11-sharesystemchecker.md" />
     <File Path="docs/superpowers/specs/2026-12-11-sharesystemchecker-design.md" />
+  </Folder>
+  <Folder Name="/Solution Items/scripts/">
+    <File Path="scripts/install-batch-service.ps1" />
   </Folder>
   <Folder Name="/Solution Items/db/">
     <File Path="db/create-checker-db.sql" />

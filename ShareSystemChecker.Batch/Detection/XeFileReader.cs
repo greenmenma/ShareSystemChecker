@@ -55,13 +55,15 @@ public sealed class XeFileReader(string monitoredConnectionString)
         return dot > sepIndex ? xeFilePath[..dot] + "*" + xeFilePath[dot..] : xeFilePath + "*";
     }
 
-    /// <summary>file が pattern の「ディレクトリ＋ベース名（* の手前まで）」で始まるか（大文字小文字は区別しない）。</summary>
+    /// <summary>file が pattern の「ディレクトリ＋ベース名（* の手前まで）」で始まるか（大文字小文字・区切り文字 / と \ の違いは区別しない）。</summary>
     public static bool BelongsToPattern(string file, string pattern)
     {
         var star = pattern.IndexOf('*');
         var prefix = star >= 0 ? pattern[..star] : pattern;
-        return file.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        return NormalizeSeparators(file).StartsWith(NormalizeSeparators(prefix), StringComparison.OrdinalIgnoreCase);
     }
+
+    private static string NormalizeSeparators(string path) => path.Replace('\\', '/');
 
     private static async Task<XeReadResult> ReadCoreAsync(SqlConnection conn, string pattern, string? lastFile,
         long? lastOffset, CancellationToken ct)
