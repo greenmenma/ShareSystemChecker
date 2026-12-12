@@ -37,8 +37,9 @@ public static class AutoKillPolicy
 
         if (live.HasWriteActivity) return new(false, "書き込み中の可能性があるため切断しません");
         if (!live.IsBlockingSchemaModWaiter) return new(false, "現在は Sch-M 待ちを妨げていません");
-        if (!string.IsNullOrEmpty(i.LoginName) &&
-            o.ExcludeLogins.Any(x => string.Equals(x, i.LoginName, StringComparison.OrdinalIgnoreCase)))
+        // ログイン名が不明なら除外判定ができないため、切らない
+        if (string.IsNullOrEmpty(i.LoginName)) return new(false, "ログイン名が不明なため除外判定できません");
+        if (o.ExcludeLogins.Any(x => string.Equals(x, i.LoginName, StringComparison.OrdinalIgnoreCase)))
             return new(false, $"除外ログイン（{i.LoginName}）です");
 
         return new(true, $"読み取り専用のセッションが Sch-M 待ちを {o.MinBlockedSeconds} 秒以上妨げているため自動切断");

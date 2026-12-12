@@ -105,11 +105,43 @@ public class AutoKillPolicyTests
         Assert.False(AutoKillPolicy.Decide(Inc(), Live(l => l with { LastRequestStart = Start.AddMilliseconds(1001) }), On(), Now).Kill);
     }
 
+    [Theory]
+    [InlineData(null)]
+    [InlineData("")]
+    public void Does_not_kill_when_login_unknown(string? login)
+    {
+        var d = AutoKillPolicy.Decide(Inc(i => i.LoginName = login), Live(), On(o => o.ExcludeLogins = ["other"]), Now);
+        Assert.False(d.Kill);
+        Assert.Contains("ログイン名が不明", d.Reason);
+    }
+
+    [Fact]
+    public void Does_not_kill_closed_incident() =>
+        Assert.False(AutoKillPolicy.Decide(Inc(i => i.EndedAtUtc = Now), Live(), On(), Now).Kill);
+
+    [Fact]
+    public void Does_not_kill_when_live_spid_differs() =>
+        Assert.False(AutoKillPolicy.Decide(Inc(), Live(l => l with { Spid = 61 }), On(), Now).Kill);
+
+    [Fact]
+    public void Kills_at_exact_min_blocked_boundary() =>
+        Assert.True(AutoKillPolicy.Decide(Inc(i => i.MaxDurationMs = 60_000), Live(), On(), Now).Kill);
+
     // ---- Executor ----
     private sealed class FakeLive(LiveSessionState? s) : ILiveSessionSource
     {
         public int Calls;
         public Task<LiveSessionState?> GetAsync(int spid, string db, CancellationToken ct) { Calls++; return Task.FromResult(s); }
+    }
+
+    private sealed class ThrowOnceLive(LiveSessionState? s) : ILiveSessionSource
+    {
+        public int Calls;
+        public Task<LiveSessionState?> GetAsync(int spid, string db, CancellationToken ct)
+        {
+            if (Calls++ == 0) throw new InvalidOperationException("DB 接続失敗");
+            return Task.FromResult(s);
+        }
     }
 
     private sealed class FakeKiller(bool fail = false) : ISessionKiller
@@ -138,9 +170,10 @@ public class AutoKillPolicyTests
         { Sent.Add(msg); return Task.CompletedTask; }
     }
 
-    private static AutoKillExecutor Exec(FakeLive l, FakeKiller k, FakeOps ops, FakeMail m, AutoKillOptions o) =>
+    private static AutoKillExecutor Exec(ILiveSessionSource l, FakeKiller k, FakeOps ops, FakeMail m, AutoKillOptions o,
+        MailOptions? mo = null) =>
         new(l, k, ops, m, o, new MonitorOptions { DatabaseName = "db" },
-            new MailOptions { Host = "h", To = ["a@example.com"] }, NullLogger<AutoKillExecutor>.Instance);
+            mo ?? new MailOptions { Host = "h", To = ["a@example.com"] }, NullLogger<AutoKillExecutor>.Instance);
 
     [Fact]
     public async Task Executor_disabled_makes_no_calls()
@@ -178,5 +211,24 @@ public class AutoKillPolicyTests
         Assert.False(row.Ok);
         Assert.Contains("kill 失敗", row.Detail);
         Assert.EndsWith(" 失敗", Assert.Single(m.Sent).Subject);
+    }
+
+    [Fact]
+    public async Task Executor_continues_after_one_failure()
+    {
+        var l = new ThrowOnceLive(Live()); var k = new FakeKiller(); var ops = new FakeOps(); var m = new FakeMail();
+        await Exec(l, k, ops, m, On()).RunAsync([Inc(), Inc(i => { i.Id = 2; i.Spid = 60; })], Now, CancellationToken.None);
+        Assert.Equal(2, l.Calls);
+        Assert.Equal([60], k.Killed);
+    }
+
+    [Fact]
+    public async Task Executor_skips_mail_when_no_recipients()
+    {
+        var l = new FakeLive(Live()); var k = new FakeKiller(); var ops = new FakeOps(); var m = new FakeMail();
+        await Exec(l, k, ops, m, On(), new MailOptions { Host = "h", To = [] }).RunAsync([Inc()], Now, CancellationToken.None);
+        Assert.Equal([60], k.Killed);
+        Assert.Single(ops.Rows);
+        Assert.Empty(m.Sent);
     }
 }

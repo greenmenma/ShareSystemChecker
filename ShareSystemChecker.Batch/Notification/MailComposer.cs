@@ -75,14 +75,14 @@ public static class MailComposer
     }
 
     /// <summary>自動切断の結果通知。o を渡すと画面 URL を付ける。</summary>
-    public static MailMessageData ComposeAutoKill(Incident i, bool ok, string? error, MailOptions? o = null)
+    public static MailMessageData ComposeAutoKill(Incident i, bool ok, string? error, DateTime nowUtc, MailOptions? o = null)
     {
         var subject = $"[ShareSystemChecker][自動切断] spid {i.Spid} {Clean(i.LoginName)}{(ok ? "" : " 失敗")}";
         var sb = new StringBuilder();
         sb.AppendLine(ok ? "更新停止の原因となっていたセッションを自動切断しました。" : "自動切断に失敗しました。");
         sb.AppendLine($"結果: {(ok ? "成功" : "失敗")}");
         if (!ok) sb.AppendLine($"エラー: {error}");
-        sb.AppendLine($"時刻: {Jp(DateTime.UtcNow)}");
+        sb.AppendLine($"時刻: {Jp(nowUtc)}");
         sb.AppendLine();
         sb.AppendLine("[対象セッション]");
         sb.AppendLine($"spid: {i.Spid}");

@@ -86,7 +86,7 @@ public sealed class AutoKillExecutor(ILiveSessionSource live, ISessionKiller kil
                 try { await ops.AddOperationAsync(UserName, ActionName, target, d.Reason, ok, error, ct); }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
                 catch (Exception ex) { log.LogWarning(ex, "操作ログの記録に失敗しました。incident {Id}", inc.Id); }
-                await TrySendAsync(inc, ok, error, ct);
+                await TrySendAsync(inc, ok, error, nowUtc, ct);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
             catch (Exception ex)
@@ -96,11 +96,11 @@ public sealed class AutoKillExecutor(ILiveSessionSource live, ISessionKiller kil
         }
     }
 
-    private async Task TrySendAsync(Incident inc, bool ok, string? error, CancellationToken ct)
+    private async Task TrySendAsync(Incident inc, bool ok, string? error, DateTime nowUtc, CancellationToken ct)
     {
         var to = mo.To.Where(a => !string.IsNullOrWhiteSpace(a)).ToArray();
         if (to.Length == 0 || string.IsNullOrWhiteSpace(mo.Host)) return;
-        try { await mail.SendAsync(to, MailComposer.ComposeAutoKill(inc, ok, error, mo), ct); }
+        try { await mail.SendAsync(to, MailComposer.ComposeAutoKill(inc, ok, error, nowUtc, mo), ct); }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { throw; }
         catch (Exception ex) { log.LogWarning(ex, "自動切断の通知メール送信に失敗しました。incident {Id}", inc.Id); }
     }
