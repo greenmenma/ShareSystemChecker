@@ -120,6 +120,10 @@ public static class ApiEndpoints
         {
             return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
         }
+        catch (TargetDbNotFoundException ex)
+        {
+            return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status503ServiceUnavailable);
+        }
         catch (UserFacingException ex)
         {
             return Results.Json(new { message = ex.Message }, statusCode: StatusCodes.Status500InternalServerError);

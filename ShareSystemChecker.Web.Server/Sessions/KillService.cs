@@ -17,53 +17,73 @@ public sealed class KillService(SessionQuery sessions, OperationLogStore operati
 {
     public async Task<KillOutcome> KillAsync(int spid, KillRequest req, string userName, CancellationToken ct)
     {
-        await using var conn = await WebConnection.OpenAsync(sessions.ConnectionString, ct);
-        var ownSpid = await GetOwnSpidAsync(conn, ct);
-
-        SessionRow? live;
-        KillCheck check;
+        SqlConnection? conn = null;
         try
         {
-            live = await sessions.GetAsync(conn, spid, ct);
-            check = KillGuard.Check(spid, req, live, ownSpid);
-            // 一覧の対象外だが存在するセッション（他 DB のみ使用・本ツール自身の接続など）は NotTargetDb と区別する
-            if (check == KillCheck.NotFound && await SessionExistsAsync(conn, spid, ct))
-                check = KillCheck.NotTargetDb;
-        }
-        catch (SqlException ex)
-        {
-            var msg = SqlPermissionMessage.FromSqlException(ex, SqlPermissionMessage.SessionList)
-                ?? $"切断前の確認に失敗しました：{ex.Message}";
-            await LogAsync(userName, spid, null, req.Reason, false, $"切断前の確認に失敗：{ex.Message}");
-            return new KillOutcome(KillCheck.NotFound, msg, StatusCodes.Status500InternalServerError);
-        }
+            // 1. 接続から取り直し・安全確認まで（ここで失敗しても操作ログは残す）
+            SessionRow? live;
+            KillCheck check;
+            try
+            {
+                conn = await WebConnection.OpenAsync(sessions.ConnectionString, ct);
+                var ownSpid = await GetOwnSpidAsync(conn, ct);
+                live = await sessions.GetAsync(conn, spid, ct);
+                check = KillGuard.Check(spid, req, live, ownSpid);
+                // 一覧の対象外だが存在するセッション（他 DB のみ使用・本ツール自身の接続など）は NotTargetDb と区別する
+                if (check == KillCheck.NotFound && await SessionExistsAsync(conn, spid, ct))
+                    check = KillCheck.NotTargetDb;
+            }
+            catch (SqlException ex)
+            {
+                var msg = SqlPermissionMessage.FromSqlException(ex, SqlPermissionMessage.SessionList)
+                    ?? $"切断前の確認に失敗しました：{ex.Message}";
+                var note = await LogAsync(userName, spid, null, req.Reason, false, $"切断前の確認に失敗：{ex.Message}");
+                return new KillOutcome(KillCheck.NotFound, msg + note, StatusCodes.Status500InternalServerError);
+            }
+            catch (Exception ex)
+            {
+                // 監視対象 DB なし・中断なども記録してから呼び出し元へ返す（KILL はしていない）
+                await LogAsync(userName, spid, null, req.Reason, false, $"切断前の確認に失敗：{ex.Message}");
+                throw;
+            }
 
-        var message = KillGuard.Message(check, spid, live);
-        if (check != KillCheck.Ok)
-        {
-            var logNote = await LogAsync(userName, spid, live, req.Reason, false, $"{check}：{message}");
-            return new KillOutcome(check, message + logNote, StatusCodes.Status409Conflict);
-        }
+            var message = KillGuard.Message(check, spid, live);
+            if (check != KillCheck.Ok)
+            {
+                var note = await LogAsync(userName, spid, live, req.Reason, false, $"{check}：{message}");
+                return new KillOutcome(check, message + note, StatusCodes.Status409Conflict);
+            }
 
-        try
-        {
-            await using var cmd = conn.CreateCommand();
-            // KILL はパラメーター化できないため、int を InvariantCulture で埋め込む（文字列は一切埋め込まない）
-            cmd.CommandText = "KILL " + spid.ToString(CultureInfo.InvariantCulture) + ";";
-            cmd.CommandTimeout = 30;
-            await cmd.ExecuteNonQueryAsync(ct);
-        }
-        catch (SqlException ex)
-        {
-            var msg = SqlPermissionMessage.FromSqlException(ex, SqlPermissionMessage.Kill)
-                ?? $"spid {spid} の切断に失敗しました：{ex.Message}";
-            var logNote = await LogAsync(userName, spid, live, req.Reason, false, $"KILL 失敗：{ex.Message}");
-            return new KillOutcome(check, msg + logNote, StatusCodes.Status500InternalServerError);
-        }
+            // 2. KILL（取り直した後は、ブラウザーの中断で止めないよう CancellationToken.None）
+            try
+            {
+                await using var cmd = conn.CreateCommand();
+                // KILL はパラメーター化できないため、int を InvariantCulture で埋め込む（文字列は一切埋め込まない）
+                cmd.CommandText = "KILL " + spid.ToString(CultureInfo.InvariantCulture) + ";";
+                cmd.CommandTimeout = 30;
+                await cmd.ExecuteNonQueryAsync(CancellationToken.None);
+            }
+            catch (SqlException ex)
+            {
+                var msg = SqlPermissionMessage.FromSqlException(ex, SqlPermissionMessage.Kill)
+                    ?? $"spid {spid} の切断に失敗しました：{ex.Message}";
+                var note = await LogAsync(userName, spid, live, req.Reason, false, $"KILL 失敗：{ex.Message}");
+                return new KillOutcome(check, msg + note, StatusCodes.Status500InternalServerError);
+            }
+            catch (Exception ex)
+            {
+                await LogAsync(userName, spid, live, req.Reason, false, $"KILL 失敗：{ex.Message}");
+                throw;
+            }
 
-        logger.LogWarning("{User} が spid {Spid}（{Login}@{Host}）を切断しました。", userName, spid, live!.LoginName, live.HostName);
-        var note = await LogAsync(userName, spid, live, req.Reason, true, message);
-        return new KillOutcome(KillCheck.Ok, message + note, StatusCodes.Status200OK);
+            logger.LogWarning("{User} が spid {Spid}（{Login}@{Host}）を切断しました。", userName, spid, live!.LoginName, live.HostName);
+            var okNote = await LogAsync(userName, spid, live, req.Reason, true, message);
+            return new KillOutcome(KillCheck.Ok, message + okNote, StatusCodes.Status200OK);
+        }
+        finally
+        {
+            if (conn is not null) await conn.DisposeAsync();
+        }
     }
 
     private static async Task<int> GetOwnSpidAsync(SqlConnection conn, CancellationToken ct)
@@ -81,8 +101,10 @@ public sealed class KillService(SessionQuery sessions, OperationLogStore operati
         return (int)(await cmd.ExecuteScalarAsync(ct))! > 0;
     }
 
-    /// <summary>操作ログに記録する。記録に失敗しても切断の結果は変えず、画面向けの注記を返す。</summary>
+    /// <summary>
+    /// 操作ログに記録する。記録に失敗しても切断の結果は変えず、画面向けの注記を返す。
     /// 要求が中断されても記録は残すため、CancellationToken は使わない。
+    /// </summary>
     private async Task<string> LogAsync(string userName, int spid, SessionRow? live, string? reason, bool succeeded,
         string detail)
     {

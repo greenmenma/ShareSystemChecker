@@ -8,7 +8,11 @@ namespace ShareSystemChecker.Web.Server.Monitoring;
 
 /// <summary>監視の状態（画面の監視設定・ダッシュボード）。EnabledAtUtc・EnabledBy・XeFilePath は chk.MonitorSetting の値。</summary>
 public sealed record MonitorStatus(int? ThresholdSeconds, bool SessionExists, bool SessionRunning, string? XeFilePath,
-    DateTime? EnabledAtUtc, string? EnabledBy);
+    DateTime? EnabledAtUtc, string? EnabledBy)
+{
+    /// <summary>画面向けの注記（有効化・無効化は成功したが操作ログの記録に失敗した場合など）。通常は null。</summary>
+    public string? Message { get; init; }
+}
 
 /// <summary>
 /// ［監視を有効化］［監視を無効化］（設計書 8.5）。何度押しても同じ結果になるようにする。
@@ -17,8 +21,12 @@ public sealed record MonitorStatus(int? ThresholdSeconds, bool SessionExists, bo
 /// 無効化：セッションを停止・削除し、閾値を記録しておいた元の値に戻す（.xel ファイルと XeReadState は残す）。
 /// </summary>
 public sealed class MonitorSetupService(string monitoredConnectionString, string checkerConnectionString,
-    string databaseName, int thresholdSeconds)
+    string databaseName, int thresholdSeconds, ILogger<MonitorSetupService>? logger = null)
 {
+    // 有効化・無効化を同時に実行すると、元の閾値の記録や show advanced options の戻しが入り混じるため排他にする
+    // （このクラスはシングルトンで登録する）
+    private readonly SemaphoreSlim _gate = new(1, 1);
+
     public const string SessionName = "ShareSystemChecker_Blocking";
     public const string XeFileName = SessionName + ".xel";
 
@@ -52,36 +60,68 @@ public sealed class MonitorSetupService(string monitoredConnectionString, string
 
     public async Task<MonitorStatus> EnableAsync(string userName, CancellationToken ct)
     {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var details = await EnableCoreAsync(userName, ct);
+            var note = await TryLogAsync(userName, "Enable", true, string.Join("／", details));
+            return await GetStatusAsync(CancellationToken.None) with { Message = note };
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    public async Task<MonitorStatus> DisableAsync(string userName, CancellationToken ct)
+    {
+        await _gate.WaitAsync(ct);
+        try
+        {
+            var details = await DisableCoreAsync(userName, ct);
+            var note = await TryLogAsync(userName, "Disable", true, string.Join("／", details));
+            return await GetStatusAsync(CancellationToken.None) with { Message = note };
+        }
+        finally
+        {
+            _gate.Release();
+        }
+    }
+
+    private async Task<List<string>> EnableCoreAsync(string userName, CancellationToken ct)
+    {
         var operation = SqlPermissionMessage.SessionList;
         var details = new List<string>();
         try
         {
+            TargetDbNotFoundException.ThrowIfEmpty(databaseName);
             await using var conn = await WebConnection.OpenAsync(_serverConnectionString, ct);
             var state = await ReadServerStateAsync(conn, ct);
-            if (state.DatabaseId is not { } dbId)
-                throw new UserFacingException($"監視対象 DB「{databaseName}」が見つかりません（appsettings.json の Monitor:DatabaseName を確認してください）。");
+            if (state.DatabaseId is not { } dbId) throw new TargetDbNotFoundException(databaseName);
 
             // 既存のセッションがあればそのファイルを使う（作り直さないので、Batch が読むパスと一致させる）
             var xePath = state.SessionFilePath ?? BuildXeFilePath(state.ErrorLogFileName);
 
             // 元の閾値：記録済み（有効化中または前回の有効化が途中で失敗）ならそのまま、未記録なら現在値を記録する
             // （再有効化で自分が設定した値を「元の値」として上書きしない。無効化で戻したら NULL に戻す）
+            // サーバーの設定を変える前に専用 DB を読み書きする（テーブルがなければ何も変えずに 503）
             var row = await ReadSettingAsync(ct);
             var original = row?.OriginalThresholdSeconds ?? state.Threshold;
             await UpsertSettingAsync(original, xePath, dbId, userName, ct);
             details.Add($"database_id={dbId}、ファイル={xePath}、元の閾値={Describe(original)}");
 
+            // ここから先はサーバーの設定を変えるため、途中で中断しない
             if (state.Threshold != thresholdSeconds)
             {
                 operation = SqlPermissionMessage.ThresholdChange;
-                await SetThresholdAsync(conn, thresholdSeconds, state.ShowAdvanced, ct);
+                await SetThresholdAsync(conn, thresholdSeconds, state.ShowAdvanced);
                 details.Add($"blocked process threshold を {Describe(state.Threshold)} → {thresholdSeconds} 秒に変更");
             }
 
             operation = SqlPermissionMessage.EventSession;
             if (!state.SessionExists)
             {
-                await ExecAsync(conn, BuildCreateSessionSql(dbId, xePath), ct);
+                await ExecAsync(conn, BuildCreateSessionSql(dbId, xePath));
                 details.Add("拡張イベントのセッションを作成");
             }
             if (!state.SessionRunning)
@@ -89,11 +129,12 @@ public sealed class MonitorSetupService(string monitoredConnectionString, string
                 await ExecAsync(conn, $"""
                     IF NOT EXISTS (SELECT 1 FROM sys.dm_xe_sessions WHERE name = N'{SessionName}')
                         ALTER EVENT SESSION [{SessionName}] ON SERVER STATE = START;
-                    """, ct);
+                    """);
                 details.Add("拡張イベントのセッションを開始");
             }
             if (state.SessionExists && state.SessionRunning && state.Threshold == thresholdSeconds)
                 details.Add("既に有効のため変更なし");
+            return details;
         }
         catch (SqlException ex)
         {
@@ -102,26 +143,26 @@ public sealed class MonitorSetupService(string monitoredConnectionString, string
             await TryLogAsync(userName, "Enable", false, string.Join("／", details.Append(message)));
             throw new UserFacingException(message, ex);
         }
-        catch (UserFacingException ex)
+        catch (Exception ex) when (ex is UserFacingException or TargetDbNotFoundException)
         {
             await TryLogAsync(userName, "Enable", false, string.Join("／", details.Append(ex.Message)));
             throw;
         }
-
-        await _operationLog.WriteAsync(new OperationLogEntry(userName, "Enable", null, null, null, null, null, true,
-            string.Join("／", details)), CancellationToken.None);
-        return await GetStatusAsync(ct);
     }
 
-    public async Task<MonitorStatus> DisableAsync(string userName, CancellationToken ct)
+    private async Task<List<string>> DisableCoreAsync(string userName, CancellationToken ct)
     {
         var operation = SqlPermissionMessage.SessionList;
         var details = new List<string>();
         try
         {
+            // セッションを止める前に専用 DB を読む（テーブルがなければ何も変えずに 503）
+            var row = await ReadSettingAsync(ct);
+
             await using var conn = await WebConnection.OpenAsync(_serverConnectionString, ct);
             var state = await ReadServerStateAsync(conn, ct);
 
+            // ここから先はサーバーの設定を変えるため、途中で中断しない
             operation = SqlPermissionMessage.EventSession;
             if (state.SessionExists)
             {
@@ -130,27 +171,27 @@ public sealed class MonitorSetupService(string monitoredConnectionString, string
                         ALTER EVENT SESSION [{SessionName}] ON SERVER STATE = STOP;
                     IF EXISTS (SELECT 1 FROM sys.server_event_sessions WHERE name = N'{SessionName}')
                         DROP EVENT SESSION [{SessionName}] ON SERVER;
-                    """, ct);
+                    """);
                 details.Add("拡張イベントのセッションを停止・削除");
             }
 
-            var row = await ReadSettingAsync(ct);
             if (row?.OriginalThresholdSeconds is { } original)
             {
                 if (state.Threshold != original)
                 {
                     operation = SqlPermissionMessage.ThresholdChange;
-                    await SetThresholdAsync(conn, original, state.ShowAdvanced, ct);
+                    await SetThresholdAsync(conn, original, state.ShowAdvanced);
                     details.Add($"blocked process threshold を {Describe(state.Threshold)} → {original} 秒に戻す");
                 }
                 // 元の値は戻したので記録を消す（行と XeFilePath は Batch の読み残しのため残す）
-                await ClearOriginalAsync(ct);
+                await ClearOriginalAsync();
             }
             else
             {
                 details.Add("元の閾値の記録がないため blocked process threshold は変更しない");
             }
             if (!state.SessionExists && row?.OriginalThresholdSeconds is null) details.Add("既に無効のため変更なし");
+            return details;
         }
         catch (SqlException ex)
         {
@@ -159,10 +200,6 @@ public sealed class MonitorSetupService(string monitoredConnectionString, string
             await TryLogAsync(userName, "Disable", false, string.Join("／", details.Append(message)));
             throw new UserFacingException(message, ex);
         }
-
-        await _operationLog.WriteAsync(new OperationLogEntry(userName, "Disable", null, null, null, null, null, true,
-            string.Join("／", details)), CancellationToken.None);
-        return await GetStatusAsync(ct);
     }
 
     /// <summary>拡張イベントのファイルの絶対パス＝エラーログのフォルダ＋ファイル名（区切り文字はエラーログのパスに合わせる）。</summary>
@@ -228,36 +265,47 @@ public sealed class MonitorSetupService(string monitoredConnectionString, string
             WebConnection.AsString(reader[6]));
     }
 
-    /// <summary>show advanced options を一時的に 1 にして閾値を設定し、元の値に戻す。</summary>
-    private static async Task SetThresholdAsync(SqlConnection conn, int seconds, int originalShowAdvanced, CancellationToken ct)
+    /// <summary>
+    /// show advanced options を一時的に 1 にして閾値を設定し、元の値に戻す。
+    /// 戻しに失敗しても元の例外（閾値の設定の失敗）を隠さないよう、戻しの失敗はログに出すだけにする。
+    /// </summary>
+    private async Task SetThresholdAsync(SqlConnection conn, int seconds, int originalShowAdvanced)
     {
         if (originalShowAdvanced != 1)
-            await ExecAsync(conn, "EXEC sp_configure N'show advanced options', 1; RECONFIGURE;", ct);
+            await ExecAsync(conn, "EXEC sp_configure N'show advanced options', 1; RECONFIGURE;");
         try
         {
             await using var cmd = conn.CreateCommand();
             cmd.CommandText = "EXEC sp_configure N'blocked process threshold (s)', @v; RECONFIGURE;";
             cmd.Parameters.Add("@v", SqlDbType.Int).Value = seconds;
-            await cmd.ExecuteNonQueryAsync(ct);
+            await cmd.ExecuteNonQueryAsync(CancellationToken.None);
         }
         finally
         {
             if (originalShowAdvanced != 1)
             {
-                await using var restore = conn.CreateCommand();
-                restore.CommandText = "EXEC sp_configure N'show advanced options', @v; RECONFIGURE;";
-                restore.Parameters.Add("@v", SqlDbType.Int).Value = originalShowAdvanced;
-                await restore.ExecuteNonQueryAsync(CancellationToken.None);
+                try
+                {
+                    await using var restore = conn.CreateCommand();
+                    restore.CommandText = "EXEC sp_configure N'show advanced options', @v; RECONFIGURE;";
+                    restore.Parameters.Add("@v", SqlDbType.Int).Value = originalShowAdvanced;
+                    await restore.ExecuteNonQueryAsync(CancellationToken.None);
+                }
+                catch (Exception ex)
+                {
+                    logger?.LogError(ex, "show advanced options を元の値（{Value}）に戻せませんでした。手動で戻してください。", originalShowAdvanced);
+                }
             }
         }
     }
 
-    private static async Task ExecAsync(SqlConnection conn, string sql, CancellationToken ct)
+    /// <summary>サーバーの設定を変える SQL。途中で中断しないよう CancellationToken は使わない。</summary>
+    private static async Task ExecAsync(SqlConnection conn, string sql)
     {
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = sql;
         cmd.CommandTimeout = 60;
-        await cmd.ExecuteNonQueryAsync(ct);
+        await cmd.ExecuteNonQueryAsync(CancellationToken.None);
     }
 
     private async Task<SettingRow?> ReadSettingAsync(CancellationToken ct)
@@ -312,25 +360,30 @@ public sealed class MonitorSetupService(string monitoredConnectionString, string
         }
     }
 
-    private async Task ClearOriginalAsync(CancellationToken ct)
+    private async Task ClearOriginalAsync()
     {
-        await using var conn = await WebConnection.OpenAsync(_checkerConnectionString, ct);
+        await using var conn = await WebConnection.OpenAsync(_checkerConnectionString, CancellationToken.None);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = "UPDATE chk.MonitorSetting SET OriginalThresholdSeconds = NULL WHERE Id = 1;";
-        await cmd.ExecuteNonQueryAsync(ct);
+        await cmd.ExecuteNonQueryAsync(CancellationToken.None);
     }
 
-    /// <summary>失敗の記録。記録自体の失敗（専用 DB 未作成など）は元のエラーを優先して無視する。</summary>
-    private async Task TryLogAsync(string userName, string action, bool succeeded, string detail)
+    /// <summary>
+    /// 操作ログに記録する。記録に失敗しても有効化・無効化の結果は変えず（失敗時は元のエラーを優先）、画面向けの注記を返す。
+    /// 要求が中断されても記録は残すため、CancellationToken は使わない。
+    /// </summary>
+    private async Task<string?> TryLogAsync(string userName, string action, bool succeeded, string detail)
     {
         try
         {
             await _operationLog.WriteAsync(new OperationLogEntry(userName, action, null, null, null, null, null, succeeded, detail),
                 CancellationToken.None);
+            return null;
         }
-        catch (Exception)
+        catch (Exception ex)
         {
-            // 元のエラーを画面に返すことを優先する
+            logger?.LogError(ex, "操作ログの記録に失敗しました（{Action}）。", action);
+            return $"注意：操作ログの記録に失敗しました：{ex.Message}";
         }
     }
 }

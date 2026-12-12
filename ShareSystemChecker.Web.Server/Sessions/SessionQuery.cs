@@ -21,6 +21,8 @@ public sealed class SessionQuery(string monitoredConnectionString, string databa
     private const string Sql = """
         SET NOCOUNT ON;
         DECLARE @dbid int = DB_ID(@db);
+        -- 1 つ目の結果セット：監視対象 DB が存在するか
+        SELECT CAST(CASE WHEN @dbid IS NULL THEN 0 ELSE 1 END AS bit);
         IF @dbid IS NULL RETURN;
 
         DECLARE @cand TABLE (session_id smallint NOT NULL PRIMARY KEY, uses_db bit NOT NULL);
@@ -86,6 +88,7 @@ public sealed class SessionQuery(string monitoredConnectionString, string databa
     /// <summary>監視対象 DB を使っているユーザーセッションの一覧（Annotate 前）。</summary>
     public async Task<IReadOnlyList<SessionRow>> ListAsync(CancellationToken ct)
     {
+        TargetDbNotFoundException.ThrowIfEmpty(databaseName);
         await using var conn = await WebConnection.OpenAsync(_connectionString, ct);
         return await QueryAsync(conn, null, ct);
     }
@@ -94,8 +97,10 @@ public sealed class SessionQuery(string monitoredConnectionString, string databa
     public async Task<SessionRow?> GetAsync(SqlConnection conn, int spid, CancellationToken ct) =>
         (await QueryAsync(conn, spid, ct)).FirstOrDefault(r => r.Spid == spid);
 
+    /// <summary>監視対象 DB が未設定・存在しなければ TargetDbNotFoundException。</summary>
     private async Task<IReadOnlyList<SessionRow>> QueryAsync(SqlConnection conn, int? spid, CancellationToken ct)
     {
+        TargetDbNotFoundException.ThrowIfEmpty(databaseName);
         await using var cmd = conn.CreateCommand();
         cmd.CommandText = Sql;
         cmd.CommandTimeout = 30;
@@ -104,6 +109,8 @@ public sealed class SessionQuery(string monitoredConnectionString, string databa
 
         var list = new List<SessionRow>();
         await using var reader = await cmd.ExecuteReaderAsync(ct);
+        if (!await reader.ReadAsync(ct) || !reader.GetBoolean(0)) throw new TargetDbNotFoundException(databaseName);
+        await reader.NextResultAsync(ct);
         while (await reader.ReadAsync(ct))
         {
             list.Add(new SessionRow(

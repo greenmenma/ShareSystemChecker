@@ -3,6 +3,7 @@ using Microsoft.Extensions.Logging.Abstractions;
 using ShareSystemChecker.Batch.Data;
 using ShareSystemChecker.Tests.Batch;
 using ShareSystemChecker.Web.Server.History;
+using ShareSystemChecker.Web.Server.Infrastructure;
 using ShareSystemChecker.Web.Server.Sessions;
 using Xunit;
 
@@ -75,6 +76,34 @@ public class KillServiceIntegrationTests
         Assert.Equal(1, await TempDatabase.ScalarAsync<int>(log, "SELECT COUNT(*) FROM chk.OperationLog WHERE Action = N'Kill' AND Succeeded = 1"));
 
         await TempDatabase.ExecAsync(writer, "IF @@TRANCOUNT > 0 ROLLBACK;");
+    }
+
+    [Fact]
+    public async Task SessionQuery_and_KillService_reject_missing_target_db()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var baseConn = TempDatabase.RequireBaseConnectionString();
+        await using var monitored = await TempDatabase.CreateAsync(baseConn);
+        await using var checker = await TempDatabase.CreateAsync(baseConn);
+        await using (var c = await checker.OpenAsync())
+            await CheckerSchema.EnsureAsync(c, ct);
+        await using var victim = await monitored.OpenAsync("ssc-test-victim");
+        var victimSpid = await SpidAsync(victim);
+
+        // DB 名が存在しない・空 → 一覧も切断も TargetDbNotFoundException（API では 503）
+        var missing = new SessionQuery(monitored.ConnectionString, "ssc_no_such_db");
+        await Assert.ThrowsAsync<TargetDbNotFoundException>(() => missing.ListAsync(ct));
+        var empty = new SessionQuery(monitored.ConnectionString, "");
+        await Assert.ThrowsAsync<TargetDbNotFoundException>(() => empty.ListAsync(ct));
+
+        var kill = new KillService(missing, new OperationLogStore(checker.ConnectionString), NullLogger<KillService>.Instance);
+        await Assert.ThrowsAsync<TargetDbNotFoundException>(() =>
+            kill.KillAsync(victimSpid, new KillRequest(DateTime.Now, true, null), "TEST\\admin", ct));
+
+        // 切断されておらず、失敗は操作ログに残る
+        Assert.Equal(victimSpid, await SpidAsync(victim));
+        await using var log = await checker.OpenAsync();
+        Assert.Equal(1, await TempDatabase.ScalarAsync<int>(log, "SELECT COUNT(*) FROM chk.OperationLog WHERE Action = N'Kill' AND Succeeded = 0"));
     }
 
     private static async Task<int> SpidAsync(SqlConnection conn) =>

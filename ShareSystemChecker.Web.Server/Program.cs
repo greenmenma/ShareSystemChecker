@@ -39,7 +39,7 @@ builder.Services.AddSingleton(sp =>
 {
     var monitor = sp.GetRequiredService<IOptions<WebMonitorOptions>>().Value;
     return new MonitorSetupService(RequireConnectionString("MonitoredDb"), RequireConnectionString("CheckerDb"),
-        monitor.DatabaseName, monitor.BlockedProcessThresholdSeconds);
+        monitor.DatabaseName, monitor.BlockedProcessThresholdSeconds, sp.GetRequiredService<ILogger<MonitorSetupService>>());
 });
 builder.Services.AddSingleton<KillService>();
 
