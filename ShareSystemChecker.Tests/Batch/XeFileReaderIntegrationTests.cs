@@ -3,6 +3,7 @@ using ShareSystemChecker.Batch.Detection;
 
 namespace ShareSystemChecker.Tests.Batch;
 
+[Collection(ServerSettingsCollection.Name)]
 public class XeFileReaderIntegrationTests
 {
     private static readonly TimeSpan PollLimit = TimeSpan.FromSeconds(40);

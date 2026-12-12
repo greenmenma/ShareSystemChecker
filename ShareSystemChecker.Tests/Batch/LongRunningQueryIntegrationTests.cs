@@ -27,7 +27,7 @@ public class LongRunningQueryIntegrationTests
                     """, 60);
             }
             catch (Exception) { /* 片付け時の切断は無視 */ }
-        });
+        }, TestContext.Current.CancellationToken);
 
         try
         {
@@ -38,7 +38,7 @@ public class LongRunningQueryIntegrationTests
             {
                 found = await query.FindAsync(db.Name, 0, CancellationToken.None);
                 if (found.Any(f => f.Session.Spid == spid)) break;
-                await Task.Delay(300);
+                await Task.Delay(300, TestContext.Current.CancellationToken);
             }
 
             var hit = Assert.Single(found, f => f.Session.Spid == spid);
@@ -99,7 +99,7 @@ public class LongRunningQueryIntegrationTests
         {
             h = await live.GetAsync(blocking.HolderSpid, db.Name, CancellationToken.None);
             if (h?.IsBlockingSchemaModWaiter == true) break;
-            await Task.Delay(200);
+            await Task.Delay(200, TestContext.Current.CancellationToken);
         }
         Assert.NotNull(h);
         Assert.True(h.IsBlockingSchemaModWaiter);
