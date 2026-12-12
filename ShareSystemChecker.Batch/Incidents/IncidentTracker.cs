@@ -72,7 +72,7 @@ public sealed class IncidentTracker(MonitorOptions monitor, MailOptions mail)
 
     private bool ShouldNotify(Incident inc, DateTime nowUtc)
     {
-        if (!mail.NotifyKinds.Contains(inc.Kind)) return false;
+        if (!mail.EffectiveNotifyKinds.Contains(inc.Kind)) return false;
         if (inc.LastNotifiedAtUtc is null) return true;
         if (nowUtc - inc.LastNotifiedAtUtc.Value >= TimeSpan.FromMinutes(mail.SuppressMinutes)) return true;
         return inc.NotifiedKind is { } nk && nk < inc.Kind;

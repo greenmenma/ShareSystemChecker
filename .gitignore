@@ -35,3 +35,4 @@ Thumbs.db
 # ===== ローカル作業用（テスト用パスワード等を含む） =====
 .superpowers/
 .local/
+logs/

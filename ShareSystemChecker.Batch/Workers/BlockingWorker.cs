@@ -19,6 +19,7 @@ public sealed class BlockingWorker(
     AutoKillExecutor autoKill,
     IncidentGate gate,
     IOptions<MonitorOptions> monitor,
+    IOptions<AutoKillOptions> autoKillOptions,
     ILogger<BlockingWorker> log) : PeriodicWorker(bootstrap, log)
 {
     // 処理済みの最大イベント時刻（先頭から読み直しても二重登録しないため）。初回に DB から復元する
@@ -51,20 +52,24 @@ public sealed class BlockingWorker(
         var now = DateTime.UtcNow;
         using (await gate.EnterAsync(ct))
         {
-            var open = await repo.GetOpenIncidentsAsync(ct);
+            var open = IncidentScope.ForBlocking(await repo.GetOpenIncidentsAsync(ct));
             // 検出がなくても Apply する（一定時間見えなくなったインシデントを終了させるため）
             var result = tracker.Apply(open, detections, now);
             await repo.SaveAsync(result, ct);
 
             var idByKey = result.Upserts.Where(i => i.Id != 0).ToDictionary(i => i.IncidentKey, i => i.Id);
             await repo.AddBlockingEventsAsync(fresh, idByKey, ct);
+            // 生イベントを保存できた時点で処理済み時刻を進める（再読込時の二重登録を防ぐ）
+            if (fresh.Count > 0) _lastEventTimeUtc = fresh.Max(r => r.EventTimeUtc);
 
             await dispatcher.DispatchAsync(result.ToNotify, now, ct);
-            await autoKill.RunAsync(await repo.GetOpenIncidentsAsync(ct), now, ct);
         }
 
-        // 保存まで成功してから読み取り位置・処理済み時刻を進める（失敗時は次周期で同じ範囲を読み直す）
-        if (fresh.Count > 0) _lastEventTimeUtc = fresh.Max(r => r.EventTimeUtc);
+        // 自動切断（有効時のみ）。ゲートの外で行い、長時間実行ワーカーを待たせない
+        if (autoKillOptions.Value.Enabled)
+            await autoKill.RunAsync(await repo.GetOpenIncidentsAsync(ct), now, ct);
+
+        // 保存まで成功してから読み取り位置を進める（失敗時は次周期で同じ範囲を読み直す）
         if (read.LastFile is not null && read.LastOffset is not null
             && (read.LastFile != lastFile || read.LastOffset != lastOffset))
             await repo.SetXeReadStateAsync(read.LastFile, read.LastOffset.Value, ct);

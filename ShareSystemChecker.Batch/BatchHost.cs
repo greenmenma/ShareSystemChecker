@@ -1,4 +1,5 @@
 using System.Runtime.Versioning;
+using Serilog;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -29,9 +30,16 @@ public static class BatchHost
         // Windows サービスとして動く（コンソール実行時は通常のホスト）
         services.AddWindowsService(o => o.ServiceName = ServiceName);
 
-        // ログはコンソールと（Windows では）イベントログ
+        // ログはコンソール、ファイル（logs/batch-.log、日次ローテーション・30 世代）、Windows ではイベントログ（Warning 以上）
         builder.Logging.ClearProviders();
         builder.Logging.AddConsole();
+        var fileLogger = new LoggerConfiguration()
+            .MinimumLevel.Information()
+            .WriteTo.File(Path.Combine(AppContext.BaseDirectory, "logs", "batch-.log"),
+                rollingInterval: RollingInterval.Day, retainedFileCountLimit: 30, shared: true,
+                outputTemplate: "{Timestamp:yyyy-MM-dd HH:mm:ss.fff zzz} [{Level:u3}] {SourceContext} {Message:lj}{NewLine}{Exception}")
+            .CreateLogger();
+        builder.Logging.AddSerilog(fileLogger, dispose: true);
         if (OperatingSystem.IsWindows())
             AddEventLog(builder.Logging);
 
@@ -73,7 +81,8 @@ public static class BatchHost
     }
 
     [SupportedOSPlatform("windows")]
-    private static void AddEventLog(ILoggingBuilder logging) => logging.AddEventLog(s => s.SourceName = ServiceName);
+    private static void AddEventLog(ILoggingBuilder logging) => logging.AddEventLog(s => s.SourceName = ServiceName)
+            .AddFilter<Microsoft.Extensions.Logging.EventLog.EventLogLoggerProvider>(null, LogLevel.Warning);
 
     private static string RequireConnection(IServiceProvider sp, string name) =>
         sp.GetRequiredService<IConfiguration>().GetConnectionString(name)

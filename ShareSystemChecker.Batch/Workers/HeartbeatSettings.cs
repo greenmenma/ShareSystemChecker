@@ -27,7 +27,7 @@ public static class HeartbeatSettings
                 mail.From,
                 mail.To,
                 mail.SuppressMinutes,
-                NotifyKinds = mail.NotifyKinds.Distinct().ToArray(),
+                NotifyKinds = mail.EffectiveNotifyKinds.Distinct().ToArray(),
                 mail.ScreenUrl,
             },
             autoKill,

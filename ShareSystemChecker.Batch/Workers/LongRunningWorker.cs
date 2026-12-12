@@ -32,7 +32,7 @@ public sealed class LongRunningWorker(
 
         using (await gate.EnterAsync(ct))
         {
-            var open = await repo.GetOpenIncidentsAsync(ct);
+            var open = IncidentScope.ForLongRunning(await repo.GetOpenIncidentsAsync(ct));
             var result = tracker.Apply(open, detections, now);
             await repo.SaveAsync(result, ct);
             await dispatcher.DispatchAsync(result.ToNotify, now, ct);

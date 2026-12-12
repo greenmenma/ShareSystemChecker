@@ -18,13 +18,14 @@ ShareSystemChecker.Batch は、拡張イベント（blocked_process_report）と
    ```
 
    発行（`dotnet publish -c Release -r win-x64 --self-contained false`）、サービス登録
-   （`sc.exe create ... start= delayed-auto`）、失敗時の再起動設定（`sc.exe failure`）まで行います。
+   （`New-Service`、遅延自動開始、アカウントの資格情報は `Get-Credential` で入力）、失敗時の再起動設定（`sc.exe failure`）まで行います。
    すでに発行済みなら `-SkipPublish` を付けます。
 
 2. 発行先の `appsettings.json` を実値に書き換える（下の「設定」参照）。
 3. サービスを開始する：`Start-Service ShareSystemChecker.Batch`
 4. 専用 DB の `chk.BatchStatus` にハートビート（`HeartbeatAtUtc`）が入ることを確認する。
-   Web の画面で［監視を有効化］するまで、Batch は何も検出しません（長時間実行の検出も含め、ハートビートのみ動きます）。
+   Web の画面で［監視を有効化］するまで、拡張イベントによるブロッキング検出（XE ファイルの読み取り）は動きません。
+   ［監視を有効化］が制御するのは拡張イベントと閾値だけです。長時間実行の検出は `Monitor:DatabaseName` を設定すれば、有効化前でも動きます。
 
 ## 設定（appsettings.json）
 
@@ -38,7 +39,7 @@ ShareSystemChecker.Batch は、拡張イベント（blocked_process_report）と
 | `Monitor:LongRunningMinutes` | 10 | 長時間実行とみなす分数 |
 | `Monitor:IncidentCloseMinutes` | 5 | 見えなくなってからインシデントを終了するまでの分数 |
 | `Monitor:BlockedProcessThresholdSeconds` | 10 | ブロッキング検出の閾値（Web が有効化時に設定する値。Batch は表示用） |
-| `Mail:*` | プレースホルダー | SMTP・宛先・抑止分（`SuppressMinutes`=30）・通知する区分（`NotifyKinds`）・画面 URL |
+| `Mail:*` | プレースホルダー | SMTP・宛先・抑止分（`SuppressMinutes`=30）・通知する区分（`NotifyKinds`。設定した区分だけを通知し、未設定なら 3 区分すべて）・画面 URL |
 | `AutoKill:Enabled` | false | 自動切断。既定は無効 |
 | `AutoKill:MinBlockedSeconds` | 60 | 自動切断の対象にする待ち時間（秒） |
 | `AutoKill:ExcludeLogins` | なし | 自動切断しないログイン名 |
@@ -51,10 +52,10 @@ ShareSystemChecker.Batch は、拡張イベント（blocked_process_report）と
 
 ## ログ
 
-- Windows イベントログ（ソース `ShareSystemChecker.Batch`、アプリケーションログ）に出力します。
-  既定では警告以上のみがイベントログに出るため、情報レベルも見たい場合は `appsettings.json` に
-  `"Logging": { "EventLog": { "LogLevel": { "Default": "Information" } } }` を追加してください。
-- 開発時（コンソール実行）はコンソールに出力します。
+- ファイル：サービスの発行先の `logs\batch-YYYYMMDD.log`（日次ローテーション、30 世代保持、Information 以上）。
+- Windows イベントログ：ソース `ShareSystemChecker.Batch`（アプリケーションログ）に Warning 以上を出力します。
+- コンソール：開発時（`dotnet run`）に出力します。
+- サービスアカウントに、発行先の `logs` フォルダーへの書き込み権限が必要です。
 
 ## 更新・削除
 

@@ -89,4 +89,36 @@ public class BatchHostTests
         Assert.Single(fresh);
         Assert.Equal(t0.AddSeconds(20), fresh[0].EventTimeUtc);
     }
+
+    [Fact]
+    public void NotifyKinds_config_replaces_default()
+    {
+        IncidentKind[] Bind(Dictionary<string, string?> d)
+        {
+            var o = new MailOptions();
+            new ConfigurationBuilder().AddInMemoryCollection(d).Build().Bind(o);
+            return o.EffectiveNotifyKinds;
+        }
+
+        Assert.Equal([IncidentKind.UpdateBlocked], Bind(new() { ["NotifyKinds:0"] = "UpdateBlocked" }));
+        Assert.Equal(3, Bind(new()).Length); // 設定がなければ 3 区分
+        Assert.Equal(3, new MailOptions().EffectiveNotifyKinds.Length);
+
+        var json = HeartbeatSettings.ToJson(new MonitorOptions(), new MailOptions { NotifyKinds = [IncidentKind.UpdateBlocked] }, new AutoKillOptions());
+        using var doc = JsonDocument.Parse(json);
+        Assert.Single(doc.RootElement.GetProperty("mail").GetProperty("notifyKinds").EnumerateArray());
+    }
+
+    [Fact]
+    public void Worker_scopes_only_pass_own_kind_incidents()
+    {
+        var all = new[]
+        {
+            new Incident { Id = 1, Kind = IncidentKind.LongRunning },
+            new Incident { Id = 2, Kind = IncidentKind.Blocking },
+            new Incident { Id = 3, Kind = IncidentKind.UpdateBlocked },
+        };
+        Assert.Equal([1L], IncidentScope.ForLongRunning(all).Select(i => i.Id));
+        Assert.Equal([2L, 3L], IncidentScope.ForBlocking(all).Select(i => i.Id));
+    }
 }
