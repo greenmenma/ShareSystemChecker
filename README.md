@@ -37,4 +37,6 @@ dotnet test
 
 - 設計書：[docs/superpowers/specs/2026-12-11-sharesystemchecker-design.md](docs/superpowers/specs/2026-12-11-sharesystemchecker-design.md)
 - 実装計画：[docs/superpowers/plans/2026-12-11-sharesystemchecker.md](docs/superpowers/plans/2026-12-11-sharesystemchecker.md)
-- セットアップ手順書：後続タスクで docs に追加します。
+- 初回セットアップ手順書（DBA への権限付与の依頼・IIS・発行・Batch・監視の有効化・メール・自動切断）：[docs/setup-guide.md](docs/setup-guide.md)
+- 運用ガイド（画面の見方・切断の判断基準）：[docs/operations.md](docs/operations.md)
+- Batch のインストール：[docs/batch-install.md](docs/batch-install.md)

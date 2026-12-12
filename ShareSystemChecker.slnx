@@ -9,6 +9,8 @@
   </Folder>
   <Folder Name="/Solution Items/docs/">
     <File Path="docs/batch-install.md" />
+    <File Path="docs/operations.md" />
+    <File Path="docs/setup-guide.md" />
     <File Path="docs/superpowers/plans/2026-12-11-sharesystemchecker.md" />
     <File Path="docs/superpowers/specs/2026-12-11-sharesystemchecker-design.md" />
   </Folder>
