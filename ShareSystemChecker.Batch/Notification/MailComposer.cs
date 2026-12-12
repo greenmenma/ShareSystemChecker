@@ -73,4 +73,35 @@ public static class MailComposer
         }
         return new MailMessageData(subject, sb.ToString());
     }
+
+    /// <summary>自動切断の結果通知。o を渡すと画面 URL を付ける。</summary>
+    public static MailMessageData ComposeAutoKill(Incident i, bool ok, string? error, MailOptions? o = null)
+    {
+        var subject = $"[ShareSystemChecker][自動切断] spid {i.Spid} {Clean(i.LoginName)}{(ok ? "" : " 失敗")}";
+        var sb = new StringBuilder();
+        sb.AppendLine(ok ? "更新停止の原因となっていたセッションを自動切断しました。" : "自動切断に失敗しました。");
+        sb.AppendLine($"結果: {(ok ? "成功" : "失敗")}");
+        if (!ok) sb.AppendLine($"エラー: {error}");
+        sb.AppendLine($"時刻: {Jp(DateTime.UtcNow)}");
+        sb.AppendLine();
+        sb.AppendLine("[対象セッション]");
+        sb.AppendLine($"spid: {i.Spid}");
+        sb.AppendLine($"ログイン: {i.LoginName}");
+        sb.AppendLine($"ホスト: {i.HostName}");
+        sb.AppendLine($"アプリ: {i.ProgramName}");
+        sb.AppendLine($"ログイン時刻: {Jp(i.LoginTime)}");
+        sb.AppendLine($"最大ブロック継続: {i.MaxDurationMs / 1000} 秒");
+        sb.AppendLine();
+        sb.AppendLine("[SQL（先頭 1000 文字）]");
+        sb.AppendLine(Head(i.SqlText, 1000));
+        sb.AppendLine();
+        sb.AppendLine("[理由]");
+        sb.AppendLine("読み取り専用のセッションが Sch-M 待ち（公開の切替）を妨げていたため");
+        if (o != null && !string.IsNullOrWhiteSpace(o.ScreenUrl))
+        {
+            sb.AppendLine();
+            sb.AppendLine($"画面: {o.ScreenUrl}");
+        }
+        return new MailMessageData(subject, sb.ToString());
+    }
 }

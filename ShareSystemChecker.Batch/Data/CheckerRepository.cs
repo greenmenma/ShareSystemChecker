@@ -12,7 +12,7 @@ public sealed record MonitorSettingRow(int? OriginalThresholdSeconds, string XeF
     DateTime EnabledAtUtc, string? EnabledBy);
 
 /// <summary>専用 DB（chk スキーマ）への読み書き。*Utc の列は UTC で扱う。</summary>
-public sealed class CheckerRepository(string checkerConnectionString) : INotificationStore
+public sealed class CheckerRepository(string checkerConnectionString) : INotificationStore, AutoKill.IOperationLog
 {
     private readonly string _connectionString = BatchConnection.WithApplicationName(checkerConnectionString);
 

@@ -11,7 +11,7 @@ public sealed record LiveSessionState(int Spid, DateTime LoginTime, DateTime? La
     bool HasWriteActivity, bool IsBlockingSchemaModWaiter);
 
 /// <summary>指定 spid の現在の状態を DMV から取る。</summary>
-public sealed class LiveSessionQuery(string monitoredConnectionString)
+public sealed class LiveSessionQuery(string monitoredConnectionString) : AutoKill.ILiveSessionSource
 {
     private readonly string _connectionString = BatchConnection.WithApplicationName(monitoredConnectionString);
 
